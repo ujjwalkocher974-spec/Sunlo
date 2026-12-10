@@ -20,8 +20,8 @@ enum AudioFetcher {
         return stream.url
     }
 
-    /// Downloads the audio in 5 MB pieces (YouTube slows down single large
-    /// downloads), reporting progress from 0 to 1.
+    /// Downloads the audio in 4 MB pieces, four at a time (YouTube slows
+    /// down single large downloads), reporting progress from 0 to 1.
     static func download(from url: URL,
                          to destination: URL,
                          progress: @escaping @Sendable (Double) -> Void) async throws {
@@ -45,19 +45,41 @@ enum AudioFetcher {
         let handle = try FileHandle(forWritingTo: destination)
         defer { try? handle.close() }
 
-        let chunkSize = 5 * 1024 * 1024
-        var offset = 0
-        while offset < total {
-            try Task.checkCancellation()
-            let end = min(offset + chunkSize, total) - 1
-            guard let chunkURL = URL(string: url.absoluteString + "&range=\(offset)-\(end)") else {
-                throw YouTubeError.audioDownloadFailed
+        let chunkSize = 4 * 1024 * 1024
+        let starts = Array(stride(from: 0, to: total, by: chunkSize))
+        let parallel = 4
+        var written = 0
+
+        try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+            var next = 0
+            while next < min(parallel, starts.count) {
+                let start = starts[next]
+                group.addTask { try await Self.piece(of: url, from: start, total: total, chunkSize: chunkSize) }
+                next += 1
             }
-            let data = try await fetchChunk(chunkURL)
-            try handle.write(contentsOf: data)
-            offset += data.count
-            progress(min(Double(offset) / Double(total), 1))
+            while let piece = try await group.next() {
+                try Task.checkCancellation()
+                try handle.seek(toOffset: UInt64(piece.0))
+                try handle.write(contentsOf: piece.1)
+                written += piece.1.count
+                progress(min(Double(written) / Double(total), 1))
+                if next < starts.count {
+                    let start = starts[next]
+                    group.addTask { try await Self.piece(of: url, from: start, total: total, chunkSize: chunkSize) }
+                    next += 1
+                }
+            }
         }
+    }
+
+    private static func piece(of url: URL, from start: Int, total: Int, chunkSize: Int) async throws -> (Int, Data) {
+        let end = min(start + chunkSize, total) - 1
+        guard let chunkURL = URL(string: url.absoluteString + "&range=\(start)-\(end)") else {
+            throw YouTubeError.audioDownloadFailed
+        }
+        let data = try await fetchChunk(chunkURL)
+        guard data.count == end - start + 1 else { throw YouTubeError.audioDownloadFailed }
+        return (start, data)
     }
 
     private static func fetchChunk(_ url: URL) async throws -> Data {

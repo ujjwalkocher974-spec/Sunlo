@@ -1,8 +1,10 @@
 import SwiftUI
 
-/// The four main sections of the app. Listen and Channels are placeholders
+/// The five main sections of the app. Listen and Channels are placeholders
 /// until their phases are built.
 struct RootView: View {
+    @AppStorage("appearance") private var appearanceRaw = Appearance.dark.rawValue
+
     var body: some View {
         TabView {
             Tab("Transcribe", systemImage: "text.quote") {
@@ -27,7 +29,12 @@ struct RootView: View {
             Tab("Library", systemImage: "books.vertical") {
                 LibraryView()
             }
+            Tab("Settings", systemImage: "gearshape") {
+                SettingsView()
+            }
         }
+        .tint(Color.accentColor)
+        .preferredColorScheme((Appearance(rawValue: appearanceRaw) ?? .dark).colorScheme)
     }
 }
 
@@ -36,40 +43,36 @@ private struct PlaceholderScreen: View {
     let symbol: String
     let phase: Int
     let blurb: String
-    var showsBuildInfo = false
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
+            VStack(spacing: Theme.Space.xl) {
                 Spacer()
 
                 Image(systemName: symbol)
-                    .font(.system(size: 56, weight: .regular))
-                    .foregroundStyle(.tint)
+                    .font(.system(size: 52, weight: .regular))
+                    .foregroundStyle(Color.accentColor)
                     .symbolRenderingMode(.hierarchical)
+                    .frame(width: 110, height: 110)
+                    .glassEffect(.regular, in: Circle())
 
                 Text(blurb)
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
+                    .padding(.horizontal, Theme.Space.xxl)
 
                 Text("Coming in Phase \(phase)")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.tint.opacity(0.12), in: Capsule())
-                    .foregroundStyle(.tint)
+                    .font(.footnote.weight(.bold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .foregroundStyle(Color.accentColor)
+                    .glassEffect(.regular.tint(Color.accentColor.opacity(0.25)), in: Capsule())
 
                 Spacer()
-
-                if showsBuildInfo {
-                    BuildInfoCard()
-                        .padding(.horizontal)
-                        .padding(.bottom, 8)
-                }
             }
             .frame(maxWidth: .infinity)
+            .background { AppBackground() }
             .navigationTitle(title)
         }
     }

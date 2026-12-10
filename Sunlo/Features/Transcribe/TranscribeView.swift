@@ -16,15 +16,15 @@ struct TranscribeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: Theme.Space.l) {
                     linkField
 
                     if let videoID {
                         VideoThumbnail(url: URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"))
                             .frame(maxWidth: .infinity)
                             .aspectRatio(16 / 9, contentMode: .fit)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .transition(.opacity)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }
 
                     ModePicker(selection: $modeRaw)
@@ -37,8 +37,7 @@ struct TranscribeView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .primaryButton()
                     .disabled(videoID == nil || job.isWorking)
 
                     JobStatusView(job: job)
@@ -48,9 +47,11 @@ struct TranscribeView: View {
                     }
                 }
                 .padding()
-                .animation(.default, value: videoID)
+                .animation(Theme.motion, value: videoID)
+                .animation(Theme.motion, value: job.phase)
             }
             .scrollDismissesKeyboard(.interactively)
+            .appScreen()
             .navigationTitle("Transcribe")
             .navigationDestination(for: Transcript.self) { transcript in
                 TranscriptView(transcript: transcript)
@@ -69,7 +70,7 @@ struct TranscribeView: View {
     private var linkField: some View {
         HStack(spacing: 10) {
             Image(systemName: "link")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
             TextField("Paste a YouTube link", text: $link)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -81,7 +82,7 @@ struct TranscribeView: View {
                     link = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 .buttonStyle(.plain)
             }
@@ -91,18 +92,17 @@ struct TranscribeView: View {
             }
             .labelStyle(.iconOnly)
             .buttonBorderShape(.capsule)
+            .tint(Color.accentColor)
         }
-        .padding(.leading, 14)
+        .padding(.leading, 16)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glassEffect(.regular.interactive(), in: Capsule())
     }
 
     private var recentSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Recent")
-                .font(.title3.weight(.semibold))
-                .padding(.top, 8)
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            SectionTitle("Recent")
             ForEach(transcripts.prefix(5)) { transcript in
                 NavigationLink(value: transcript) {
                     TranscriptRow(transcript: transcript)
@@ -118,21 +118,36 @@ struct ModePicker: View {
     @Binding var selection: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("Language", selection: $selection) {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            HStack(spacing: Theme.Space.xs) {
                 ForEach(TranscriptMode.allCases) { mode in
-                    Text(mode.label).tag(mode.rawValue)
+                    let selected = selection == mode.rawValue
+                    Button {
+                        withAnimation(Theme.motion) { selection = mode.rawValue }
+                    } label: {
+                        Text(mode.label)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .foregroundStyle(selected ? Color.white : Theme.textPrimary)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(selected ? Glass.regular.tint(Color.accentColor).interactive() : Glass.regular.interactive(),
+                                 in: Capsule())
                 }
             }
-            .pickerStyle(.segmented)
             Text((TranscriptMode(rawValue: selection) ?? .mixed).scriptHint)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
+                .padding(.leading, Theme.Space.xs)
         }
     }
 }
 
-/// Progress, live preview and errors for a running transcription.
+/// Progress, timer, live preview and errors for a running transcription.
 struct JobStatusView: View {
     let job: TranscribeJob
 
@@ -142,61 +157,81 @@ struct JobStatusView: View {
             EmptyView()
 
         case .working(let message):
-            card {
-                HStack(spacing: 10) {
-                    if job.progress == nil { ProgressView() }
-                    Text(message).font(.subheadline.weight(.medium))
-                    Spacer()
-                    if let progress = job.progress {
-                        Text("\(Int(progress * 100))%")
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            if job.progress == nil { ProgressView() }
+                            Text(message)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.textPrimary)
+                            Spacer()
+                            if let progress = job.progress {
+                                Text("\(Int(progress * 100))%")
+                                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                        }
+                        if let progress = job.progress {
+                            ProgressView(value: progress)
+                                .tint(Color.accentColor)
+                        }
+                        HStack {
+                            Text("Running for \(TimeFormat.clock(context.date.timeIntervalSince(job.phaseStartedAt)))")
+                            Spacer()
+                            if let left = job.timeLeftText(now: context.date) {
+                                Text(left)
+                            }
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.textSecondary)
                     }
-                }
-                if let progress = job.progress {
-                    ProgressView(value: progress)
                 }
                 if !job.livePreview.isEmpty {
                     Text(job.livePreview)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(3)
                 }
                 footer
             }
+            .glassCard()
 
         case .downloadingModel(let model):
-            card {
+            VStack(alignment: .leading, spacing: 10) {
                 let status = ModelManager.shared.status(model)
                 HStack {
                     Text("Downloading the \(model.title) speech model…")
-                        .font(.subheadline.weight(.medium))
+                        .font(.subheadline.weight(.semibold))
                     Spacer()
                     if case .downloading(let fraction) = status {
                         Text("\(Int(fraction * 100))%")
                             .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                 }
                 if case .downloading(let fraction) = status {
                     ProgressView(value: fraction)
+                        .tint(Color.accentColor)
                 } else {
                     ProgressView()
                 }
                 Text("This happens once. Afterwards Sunlo can transcribe without downloading it again.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                 footer
             }
+            .glassCard()
 
         case .failed(let message):
-            card {
+            VStack(alignment: .leading, spacing: 10) {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.subheadline)
                     .foregroundStyle(.orange)
                 Button("OK") { job.reset() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
             }
+            .glassCard()
         }
     }
 
@@ -204,18 +239,12 @@ struct JobStatusView: View {
         HStack {
             Text("Keep Sunlo open. The screen stays on until it's done.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
             Spacer()
             Button("Cancel", role: .cancel) { job.cancel() }
+                .buttonStyle(.glass)
                 .font(.subheadline)
         }
-    }
-
-    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10, content: content)
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -234,35 +263,38 @@ struct ModelDownloadAlert: ViewModifier {
     }
 }
 
-/// A row in Recent and in the Library.
+/// A transcript as a glass card, in Recent and in the Library.
 struct TranscriptRow: View {
     let transcript: Transcript
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Theme.Space.m) {
             VideoThumbnail(url: transcript.thumbnailURL)
                 .frame(width: 112, height: 63)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            VStack(alignment: .leading, spacing: 4) {
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+            VStack(alignment: .leading, spacing: 5) {
                 Text(transcript.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     ModeChip(mode: transcript.mode)
                     if transcript.durationSeconds > 0 {
                         Text(TimeFormat.clock(Double(transcript.durationSeconds)))
+                            .monospacedDigit()
                     }
                     if !transcript.channel.isEmpty {
                         Text("· \(transcript.channel)").lineLimit(1)
                     }
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
             }
             Spacer(minLength: 0)
         }
-        .contentShape(Rectangle())
+        .glassCard(padding: 10, radius: 18)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -271,10 +303,10 @@ struct ModeChip: View {
 
     var body: some View {
         Text(mode.shortLabel)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
+            .font(.caption2.weight(.bold))
+            .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .background(Color.accentColor.opacity(0.2), in: Capsule())
             .foregroundStyle(Color.accentColor)
     }
 }
@@ -288,10 +320,10 @@ struct VideoThumbnail: View {
                 image.resizable().scaledToFill()
             } else {
                 Rectangle()
-                    .fill(.quaternary)
+                    .fill(Theme.border)
                     .overlay {
                         Image(systemName: "play.rectangle")
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Theme.textSecondary)
                     }
             }
         }

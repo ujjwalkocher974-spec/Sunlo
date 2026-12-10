@@ -64,8 +64,6 @@ struct BuildInfoCard: View {
             }
         }
         .font(.subheadline)
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassCard()
     }
 }

@@ -1,13 +1,16 @@
 import AVFoundation
 import Observation
 
-/// A simple audio player for the transcript screen. Tapping a timestamp
-/// jumps here. (The full podcast-style player comes in Phase 2.)
+/// The audio player on the transcript screen. It plays the audio saved on
+/// the phone, so it starts instantly and tapping a timestamp jumps exactly.
+/// (Lock-screen controls, speed and the sleep timer come in Phase 2.)
 @MainActor
 @Observable
 final class AudioPlayer {
     private(set) var isPlaying = false
     private(set) var isLoading = false
+    /// Download progress of the audio, while it's being saved.
+    private(set) var loadProgress: Double?
     private(set) var hasStarted = false
     private(set) var currentTime: Double = 0
     private(set) var duration: Double = 0
@@ -17,28 +20,47 @@ final class AudioPlayer {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var loadedVideoID: String?
+    /// A timestamp tapped while the audio is still downloading.
+    @ObservationIgnored private var pendingSeek: Double?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
 
-    func toggle(videoID: String) {
+    func toggle(videoID: String, title: String) {
         if isPlaying {
             player?.pause()
             isPlaying = false
         } else {
-            play(videoID: videoID, from: nil)
+            play(videoID: videoID, title: title, from: nil)
         }
     }
 
-    func play(videoID: String, from seconds: Double?) {
-        Task { await start(videoID: videoID, from: seconds) }
+    func play(videoID: String, title: String, from seconds: Double?) {
+        if isLoading {
+            // Remember the latest tap; it's used once the audio is ready.
+            if let seconds { pendingSeek = seconds }
+            return
+        }
+        loadTask = Task { await start(videoID: videoID, title: title, from: seconds) }
     }
 
     func skip(_ delta: Double) {
         guard let player else { return }
-        let target = max(0, currentTime + delta)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        var target = max(0, currentTime + delta)
+        if duration > 0 { target = min(target, duration - 0.5) }
         currentTime = target
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     func stop() {
+        loadTask?.cancel()
+        loadTask = nil
+        tearDown()
+        isLoading = false
+        loadProgress = nil
+        pendingSeek = nil
+    }
+
+    private func tearDown() {
         player?.pause()
         if let timeObserver, let player {
             player.removeTimeObserver(timeObserver)
@@ -53,15 +75,18 @@ final class AudioPlayer {
         isPlaying = false
     }
 
-    private func start(videoID: String, from seconds: Double?) async {
+    private func start(videoID: String, title: String, from seconds: Double?) async {
+        pendingSeek = seconds
         if loadedVideoID != videoID || player == nil {
-            guard await load(videoID: videoID) else { return }
+            guard await load(videoID: videoID, title: title) else { return }
         }
-        guard let player else { return }
-        if let seconds {
-            _ = await player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+        guard let player, !Task.isCancelled else { return }
+
+        if let target = pendingSeek {
+            pendingSeek = nil
+            currentTime = target
+            _ = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                                   toleranceBefore: .zero, toleranceAfter: .zero)
-            currentTime = seconds
         }
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .spokenAudio)
@@ -71,14 +96,24 @@ final class AudioPlayer {
         hasStarted = true
     }
 
-    private func load(videoID: String) async -> Bool {
+    private func load(videoID: String, title: String) async -> Bool {
         isLoading = true
+        loadProgress = AudioLibrary.file(for: videoID) == nil ? 0 : nil
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            loadProgress = nil
+        }
         do {
-            let url = try await AudioFetcher.bestAudioURL(videoID: videoID)
-            stop()
-            let item = AVPlayerItem(url: url)
+            let file = try await AudioLibrary.ensure(videoID: videoID, title: title) { fraction in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isLoading else { return }
+                    self.loadProgress = fraction
+                }
+            }
+            try Task.checkCancellation()
+            tearDown()
+            let item = AVPlayerItem(url: file)
             let newPlayer = AVPlayer(playerItem: item)
             timeObserver = newPlayer.addPeriodicTimeObserver(
                 forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -103,8 +138,12 @@ final class AudioPlayer {
             player = newPlayer
             loadedVideoID = videoID
             return true
+        } catch is CancellationError {
+            return false
         } catch {
-            errorMessage = "Couldn't load the audio. Check your internet and try again."
+            if !Task.isCancelled {
+                errorMessage = "Couldn't get the audio. Check your internet and try again."
+            }
             return false
         }
     }

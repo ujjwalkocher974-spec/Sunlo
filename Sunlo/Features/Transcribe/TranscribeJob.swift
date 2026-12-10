@@ -17,8 +17,14 @@ final class TranscribeJob {
         case failed(String)
     }
 
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet { if phase != oldValue { phaseStartedAt = .now } }
+    }
     private(set) var progress: Double?
+    /// When the current step began (for the running timer).
+    private(set) var phaseStartedAt = Date.now
+    /// When the actual transcribing began (for "about X min left").
+    private(set) var transcribeStartedAt: Date?
     private(set) var livePreview = ""
     private(set) var result: Transcript?
     /// When set, the screen asks whether to download this speech model.
@@ -102,6 +108,7 @@ final class TranscribeJob {
                 }
             }
             self.progress = nil
+            self.transcribeStartedAt = nil
             self.setScreenAwake(false)
         }
     }
@@ -151,15 +158,17 @@ final class TranscribeJob {
             return
         }
 
-        phase = .working("Getting the audio…")
-        let audioURL = try await AudioFetcher.bestAudioURL(videoID: videoID)
-        let file = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(videoID)-\(UUID().uuidString.prefix(6)).m4a")
-        defer { try? FileManager.default.removeItem(at: file) }
-
-        phase = .working("Downloading the audio…")
-        try await AudioFetcher.download(from: audioURL, to: file) { fraction in
-            Task { @MainActor [weak self] in self?.progress = fraction }
+        // The audio is kept on the phone, so playback is instant later and
+        // "Transcribe again" doesn't download it twice.
+        if AudioLibrary.file(for: videoID) == nil {
+            phase = .working("Downloading the audio…")
+            progress = 0
+        }
+        let file = try await AudioLibrary.ensure(videoID: videoID, title: info.title) { fraction in
+            Task { @MainActor [weak self] in
+                guard let self, self.phase == .working("Downloading the audio…") else { return }
+                self.progress = fraction
+            }
         }
         try Task.checkCancellation()
 
@@ -176,6 +185,7 @@ final class TranscribeJob {
             onStart: { [weak self] in
                 self?.phase = .working("Transcribing on your iPhone…")
                 self?.progress = 0
+                self?.transcribeStartedAt = .now
             },
             onProgress: { [weak self] fraction in self?.progress = fraction },
             onPreview: { [weak self] text in self?.livePreview = text }
@@ -189,6 +199,18 @@ final class TranscribeJob {
     }
 
     // MARK: - Helpers
+
+    /// "About 4 min left", once there's enough progress to estimate.
+    func timeLeftText(now: Date) -> String? {
+        guard let started = transcribeStartedAt, let progress, progress > 0.03, progress < 1 else { return nil }
+        let elapsed = now.timeIntervalSince(started)
+        guard elapsed > 10 else { return nil }
+        let left = elapsed * (1 - progress) / progress
+        if left < 60 { return "Less than a minute left" }
+        let minutes = Int((left / 60).rounded())
+        if minutes < 60 { return "About \(minutes) min left" }
+        return "About \(minutes / 60) h \(minutes % 60) min left"
+    }
 
     private func applyScriptRule(_ segments: [TranscriptSegment], mode: TranscriptMode) -> [TranscriptSegment] {
         guard mode == .mixed else { return segments }
