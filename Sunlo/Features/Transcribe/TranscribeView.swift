@@ -20,9 +20,10 @@ struct TranscribeView: View {
                     linkField
 
                     if let videoID {
-                        VideoThumbnail(url: URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg"))
-                            .frame(maxWidth: .infinity)
+                        Color.clear
                             .aspectRatio(16 / 9, contentMode: .fit)
+                            .frame(maxWidth: .infinity)
+                            .overlay { VideoThumbnail(url: URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg")) }
                             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     }

@@ -22,21 +22,37 @@ struct ListenView: View {
                     Button {
                         listen()
                     } label: {
-                        HStack {
-                            if resolving { ProgressView().tint(.white) }
-                            Label("Listen", systemImage: "headphones")
+                        HStack(spacing: 8) {
+                            if resolving {
+                                ProgressView().tint(.white)
+                                Text("Opening…")
+                            } else {
+                                Image(systemName: "play.fill")
+                                Text("Play audio")
+                            }
                         }
                         .font(.headline)
+                        .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .background(Color.accentColor.opacity(videoID == nil ? 0.35 : 1),
+                                    in: Capsule())
                     }
-                    .primaryButton()
+                    .buttonStyle(.plain)
                     .disabled(videoID == nil || resolving)
+                    .sensoryFeedback(.impact, trigger: resolving)
+                    if !link.isEmpty, videoID == nil {
+                        Label("That isn't a YouTube video link. Copy the link from YouTube's Share button.",
+                              systemImage: "exclamationmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                     if let errorText {
                         Label(errorText, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
-                    Text("Plays with the screen off. Speed, sleep timer and Save to Files are in the player.")
+                    Text("Starts in a few seconds and keeps playing with the screen off.")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -90,6 +106,7 @@ struct ListenView: View {
             .navigationTitle("Listen")
             .task { refreshSaved() }
             .onChange(of: player.isLoading) { _, _ in refreshSaved() }
+            .onChange(of: player.savedVersion) { _, _ in refreshSaved() }
             .confirmationDialog("Delete this audio?",
                                 isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
                                 titleVisibility: .visible,
@@ -143,33 +160,37 @@ struct ListenView: View {
         .glassEffect(.regular.interactive(), in: Capsule())
     }
 
+    /// Opens the player straight away; the title fills in a moment later.
     private func listen() {
         guard let id = videoID, !resolving else { return }
         linkFocused = false
         errorText = nil
         resolving = true
+        let known = history.entry(for: id)
+        play(id, title: known?.title ?? "Loading…", channel: known?.channel ?? "")
+        link = ""
+        resolving = false
         Task {
-            var info = VideoInfo.fallback(id)
             do {
-                info = try await YouTubePage.fetchInfo(videoID: id)
-            } catch let error as YouTubeError {
-                if case .videoUnavailable(let reason) = error {
-                    errorText = reason
-                    resolving = false
+                let info = try await YouTubePage.fetchInfo(videoID: id)
+                if info.isLive {
+                    if player.isCurrent(id) { player.stop() }
+                    errorText = "Live streams can't be played here. Try again after the stream has ended."
                     return
                 }
-            } catch {}
-            resolving = false
-            if info.isLive {
-                errorText = "Live streams can't be played here. Try again after the stream has ended."
-                return
+                player.updateDetails(PlayItem(videoID: id, title: info.title, channel: info.channel))
+            } catch let error as YouTubeError {
+                if case .videoUnavailable(let reason) = error {
+                    if player.isCurrent(id) { player.stop() }
+                    errorText = reason
+                } else if known == nil {
+                    player.updateDetails(PlayItem(videoID: id, title: "YouTube video", channel: ""))
+                }
+            } catch {
+                if known == nil {
+                    player.updateDetails(PlayItem(videoID: id, title: "YouTube video", channel: ""))
+                }
             }
-            if let known = history.entry(for: id), info.title == "YouTube video" {
-                info.title = known.title
-                info.channel = known.channel
-            }
-            link = ""
-            play(id, title: info.title, channel: info.channel)
         }
     }
 

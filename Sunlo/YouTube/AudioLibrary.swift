@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 /// Audio saved on the phone, one file per video, in Documents/Audio.
@@ -71,23 +72,73 @@ enum AudioLibrary {
         }
     }
 
-    /// Returns the saved audio, downloading it first if needed.
+    /// Returns the saved audio, downloading it first if needed. If the
+    /// same video is already downloading (e.g. the player is saving it
+    /// while you transcribe), this waits for that download instead.
     static func ensure(videoID: String,
                        title: String,
+                       streamURL: URL? = nil,
                        progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         if let existing = file(for: videoID) {
             progress(1)
             return existing
         }
-        let streamURL = try await AudioFetcher.bestAudioURL(videoID: videoID)
-        let partial = folder.appendingPathComponent(".\(videoID).part")
-        try await AudioFetcher.download(from: streamURL, to: partial, progress: progress)
-        try Task.checkCancellation()
+        return try await inflight.run(videoID) {
+            if let existing = file(for: videoID) { return existing }
+            let source: URL
+            if let streamURL {
+                source = streamURL
+            } else {
+                source = try await AudioFetcher.bestAudioURL(videoID: videoID)
+            }
+            let partial = folder.appendingPathComponent(".\(videoID).part")
+            try await AudioFetcher.download(from: source, to: partial, progress: progress)
+            try Task.checkCancellation()
 
-        let final = folder.appendingPathComponent("\(safeName(title)) [\(videoID)].m4a")
-        try? FileManager.default.removeItem(at: final)
-        try FileManager.default.moveItem(at: partial, to: final)
-        return final
+            let final = folder.appendingPathComponent("\(safeName(title)) [\(videoID)].m4a")
+            try? FileManager.default.removeItem(at: final)
+            try FileManager.default.moveItem(at: partial, to: final)
+            await makeSeekable(final)
+            return final
+        }
+    }
+
+    private static let inflight = InflightDownloads()
+
+    private actor InflightDownloads {
+        private var tasks: [String: Task<URL, Error>] = [:]
+
+        func run(_ videoID: String, _ work: @escaping @Sendable () async throws -> URL) async throws -> URL {
+            if let running = tasks[videoID] { return try await running.value }
+            let task = Task { try await work() }
+            tasks[videoID] = task
+            defer { tasks[videoID] = nil }
+            return try await task.value
+        }
+    }
+
+    /// YouTube's audio comes as many small pieces ("fragmented"), which the
+    /// iPhone's player can't jump around in reliably (sliding to the end
+    /// froze). This rewrites it as one normal file. No re-encoding, so no
+    /// quality loss; takes a few seconds once per file.
+    static func makeSeekable(_ file: URL) async {
+        guard isFragmented(file) else { return }
+        let temporary = folder.appendingPathComponent(".remux-\(UUID().uuidString).m4a")
+        let asset = AVURLAsset(url: file)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else { return }
+        do {
+            try await session.export(to: temporary, as: .m4a)
+            _ = try FileManager.default.replaceItemAt(file, withItemAt: temporary)
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+        }
+    }
+
+    private static func isFragmented(_ file: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 256 * 1024) else { return false }
+        return head.range(of: Data("moof".utf8)) != nil || head.range(of: Data("sidx".utf8)) != nil
     }
 
     private static func safeName(_ title: String) -> String {

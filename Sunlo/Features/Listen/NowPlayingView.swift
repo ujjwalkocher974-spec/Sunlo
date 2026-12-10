@@ -1,9 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// The big player: artwork, slider, ±15 s, speed, sleep timer, Save to Files.
+/// The big player, laid out like Spotify's: blurred artwork background,
+/// artwork, title, progress bar, then the controls. Everything stays
+/// inside the screen edges.
 struct NowPlayingView: View {
     private let player = AudioPlayer.shared
+    @Environment(\.dismiss) private var dismiss
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
     @State private var exportURL: URL?
@@ -13,7 +16,7 @@ struct NowPlayingView: View {
 
     var body: some View {
         ZStack {
-            AppBackground()
+            background
             if let item = player.item {
                 content(item)
             } else {
@@ -21,6 +24,7 @@ struct NowPlayingView: View {
                                        description: Text("Paste a link in the Listen tab."))
             }
         }
+        .environment(\.colorScheme, .dark)
         .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { exportURL = nil } })) {
             if let exportURL {
                 DocumentExporter(url: exportURL)
@@ -30,139 +34,220 @@ struct NowPlayingView: View {
         .onDisappear { mp3Task?.cancel() }
     }
 
-    private func content(_ item: PlayItem) -> some View {
-        let duration = max(player.duration, 1)
-        let time = scrubbing ? scrubValue : player.currentTime
-
-        return ScrollView {
-            VStack(spacing: Theme.Space.xl) {
-                // Artwork
-                ZStack {
+    /// Overlays never change the layout size, so the blurred picture can't
+    /// push anything off the screen.
+    private var background: some View {
+        Color.black
+            .overlay {
+                if let item = player.item {
                     VideoThumbnail(url: URL(string: "https://i.ytimg.com/vi/\(item.videoID)/hqdefault.jpg"))
-                        .aspectRatio(16 / 9, contentMode: .fill)
-                        .frame(maxWidth: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                        .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
-                        .scaleEffect(player.isPlaying ? 1 : 0.94)
-                        .animation(Theme.motionSlow, value: player.isPlaying)
-                    if player.isLoading {
-                        VStack(spacing: 8) {
-                            ProgressView().tint(.white)
-                            if let progress = player.loadProgress {
-                                Text("Getting the audio… \(Int(progress * 100))%")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                        .padding()
-                        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    }
-                }
-                .padding(.top, Theme.Space.xl)
-
-                // Title
-                VStack(spacing: 6) {
-                    Text(item.title)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                    if !item.channel.isEmpty {
-                        Text(item.channel)
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-                }
-
-                // Slider
-                VStack(spacing: 4) {
-                    Slider(value: Binding(get: { min(time, duration) }, set: { scrubValue = $0 }),
-                           in: 0...duration) { editing in
-                        if editing {
-                            scrubValue = player.currentTime
-                            scrubbing = true
-                        } else {
-                            player.seek(to: scrubValue)
-                            scrubbing = false
-                        }
-                    }
-                    .tint(Color.accentColor)
-                    .disabled(!player.hasStarted)
-                    HStack {
-                        Text(TimeFormat.clock(time))
-                        Spacer()
-                        Text("-" + TimeFormat.clock(max(0, player.duration - time)))
-                    }
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(Theme.textSecondary)
-                }
-
-                // Main controls
-                HStack(spacing: 44) {
-                    Button { player.skip(-15) } label: {
-                        Image(systemName: "gobackward.15").font(.system(size: 30))
-                    }
-                    Button { player.toggle(item) } label: {
-                        ZStack {
-                            Circle().fill(Color.accentColor)
-                            if player.isLoading {
-                                ProgressView().tint(.white)
-                            } else {
-                                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 32))
-                                    .foregroundStyle(.white)
-                                    .contentTransition(.symbolEffect(.replace))
-                            }
-                        }
-                        .frame(width: 78, height: 78)
-                    }
-                    Button { player.skip(15) } label: {
-                        Image(systemName: "goforward.15").font(.system(size: 30))
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.textPrimary)
-
-                // Speed, sleep timer, save
-                GlassEffectContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        speedMenu
-                        if player.canUseSleepTimer { sleepMenu }
-                        saveMenu(item)
-                    }
-                }
-
-                if let mp3Progress {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Making the MP3…")
-                            Spacer()
-                            Text("\(Int(mp3Progress * 100))%").monospacedDigit()
-                            Button("Cancel") {
-                                mp3Task?.cancel()
-                            }
-                            .buttonStyle(.glass)
-                        }
-                        .font(.footnote.weight(.semibold))
-                        ProgressView(value: mp3Progress).tint(Color.accentColor)
-                    }
-                    .glassCard(padding: 12)
-                }
-                if let exportError {
-                    Text(exportError)
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                }
-                if let error = player.errorMessage {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .blur(radius: 70)
+                        .opacity(0.75)
+                        .scaleEffect(1.4)
                 }
             }
-            .padding(.horizontal, Theme.Space.xl)
-            .padding(.bottom, Theme.Space.xxl)
+            .overlay {
+                LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0.85)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .clipped()
+            .ignoresSafeArea()
+    }
+
+    private func content(_ item: PlayItem) -> some View {
+        let total = max(player.duration, 1)
+        let time = scrubbing ? scrubValue : player.currentTime
+
+        return VStack(spacing: 0) {
+            // Top bar
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                }
+                Spacer()
+                VStack(spacing: 1) {
+                    Text("NOW PLAYING")
+                        .font(.caption2.weight(.bold))
+                        .tracking(1.2)
+                        .foregroundStyle(.white.opacity(0.7))
+                    Text(item.channel.isEmpty ? "YouTube audio" : item.channel)
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                }
+                Spacer()
+                moreMenu(item)
+            }
+            .foregroundStyle(.white)
+            .padding(.top, 8)
+
+            Spacer(minLength: 16)
+
+            // Artwork: always 16:9 and always inside the margins.
+            Color.clear
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .overlay {
+                    VideoThumbnail(url: URL(string: "https://i.ytimg.com/vi/\(item.videoID)/hqdefault.jpg"))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+                .scaleEffect(player.isPlaying || player.isLoading ? 1 : 0.92)
+                .animation(Theme.motionSlow, value: player.isPlaying)
+
+            Spacer(minLength: 16)
+
+            // Title and status
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(item.channel.isEmpty ? " " : item.channel)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+                statusLine
+            }
+
+            // Progress bar
+            VStack(spacing: 2) {
+                Slider(value: Binding(get: { min(time, total) }, set: { scrubValue = $0 }),
+                       in: 0...total) { editing in
+                    if editing {
+                        scrubValue = player.currentTime
+                        scrubbing = true
+                    } else {
+                        player.seek(to: scrubValue)
+                        scrubbing = false
+                    }
+                }
+                .tint(.white)
+                .disabled(!player.hasStarted)
+                HStack {
+                    Text(TimeFormat.clock(time))
+                    Spacer()
+                    Text("-" + TimeFormat.clock(max(0, player.duration - time)))
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.white.opacity(0.7))
+            }
+            .padding(.top, 14)
+
+            // Controls: speed · back 15 · play · forward 15 · sleep
+            HStack {
+                speedMenu
+                Spacer()
+                Button { player.skip(-15) } label: {
+                    Image(systemName: "gobackward.15").font(.system(size: 30, weight: .medium))
+                }
+                .disabled(!player.hasStarted)
+                Spacer()
+                Button { player.toggle(item) } label: {
+                    ZStack {
+                        Circle().fill(.white)
+                        if player.isLoading {
+                            ProgressView().tint(.black)
+                        } else {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 30))
+                                .foregroundStyle(.black)
+                                .offset(x: player.isPlaying ? 0 : 2)
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                    }
+                    .frame(width: 72, height: 72)
+                }
+                Spacer()
+                Button { player.skip(15) } label: {
+                    Image(systemName: "goforward.15").font(.system(size: 30, weight: .medium))
+                }
+                .disabled(!player.hasStarted)
+                Spacer()
+                sleepMenu
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
+            .padding(.top, 10)
+
+            // Save / converting
+            VStack(spacing: 8) {
+                if let mp3Progress {
+                    HStack(spacing: 10) {
+                        ProgressView(value: mp3Progress).tint(.white)
+                        Text("MP3 \(Int(mp3Progress * 100))%").monospacedDigit()
+                        Button("Cancel") { mp3Task?.cancel() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                } else {
+                    saveButton(item)
+                }
+                if let message = exportError ?? player.errorMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .frame(minHeight: 44)
+            .padding(.top, 14)
+
+            Spacer(minLength: 12)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var statusLine: some View {
+        if let status = player.statusText {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini).tint(.white)
+                if let progress = player.loadProgress {
+                    Text("\(status) \(Int(progress * 100))%")
+                } else {
+                    Text(status)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.top, 2)
+        } else if let saving = player.backgroundSaveProgress {
+            Text("Saving to your phone for offline · \(Int(saving * 100))%")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.6))
+                .padding(.top, 2)
+        } else if let remaining = player.sleepRemaining {
+            Label("Stops in \(TimeFormat.clock(remaining))", systemImage: "moon.zzz.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+                .padding(.top, 2)
+        }
+    }
+
+    private func moreMenu(_ item: PlayItem) -> some View {
+        Menu {
+            Link(destination: URL(string: "https://youtu.be/\(item.videoID)")!) {
+                Label("Open in YouTube", systemImage: "play.rectangle")
+            }
+            ShareLink(item: URL(string: "https://youtu.be/\(item.videoID)")!) {
+                Label("Share link", systemImage: "square.and.arrow.up")
+            }
+            Divider()
+            Button(role: .destructive) {
+                player.stop()
+                dismiss()
+            } label: {
+                Label("Stop and close", systemImage: "xmark")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.title3.weight(.semibold))
+                .frame(width: 44, height: 44)
+        }
     }
 
     private var speedMenu: some View {
@@ -179,39 +264,49 @@ struct NowPlayingView: View {
                 }
             }
         } label: {
-            pill(symbol: "gauge.with.dots.needle.50percent", text: Self.speedLabel(player.rate))
+            Text(Self.speedLabel(player.rate))
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundStyle(player.rate == 1 ? .white : Color.accentColor)
+                .frame(width: 48, height: 44)
         }
     }
 
+    @ViewBuilder
     private var sleepMenu: some View {
-        Menu {
-            ForEach(SleepChoice.all, id: \.self) { choice in
-                Button {
-                    player.setSleepTimer(choice)
-                } label: {
-                    if choice == player.sleepChoice {
-                        Label(choice.label, systemImage: "checkmark")
-                    } else {
-                        Text(choice.label)
+        if player.canUseSleepTimer {
+            Menu {
+                Section("Sleep timer") {
+                    ForEach(SleepChoice.all, id: \.self) { choice in
+                        Button {
+                            player.setSleepTimer(choice)
+                        } label: {
+                            if choice == player.sleepChoice {
+                                Label(choice.label, systemImage: "checkmark")
+                            } else {
+                                Text(choice.label)
+                            }
+                        }
                     }
                 }
+                if player.sleepChoice != nil {
+                    Button("Turn off timer", role: .destructive) { player.setSleepTimer(nil) }
+                }
+            } label: {
+                Image(systemName: player.sleepChoice == nil ? "moon.zzz" : "moon.zzz.fill")
+                    .font(.title3)
+                    .foregroundStyle(player.sleepChoice == nil ? .white : Color.accentColor)
+                    .frame(width: 48, height: 44)
             }
-            if player.sleepChoice != nil {
-                Button("Turn off timer", role: .destructive) { player.setSleepTimer(nil) }
-            }
-        } label: {
-            if let remaining = player.sleepRemaining {
-                pill(symbol: "moon.zzz.fill", text: TimeFormat.clock(remaining), active: true)
-            } else if player.sleepChoice == .endOfVideo {
-                pill(symbol: "moon.zzz.fill", text: "End", active: true)
-            } else {
-                pill(symbol: "moon.zzz", text: "Sleep")
-            }
+        } else {
+            // Keeps the controls centred; the timer is for videos over 20 min.
+            Color.clear.frame(width: 48, height: 44)
         }
     }
 
-    private func saveMenu(_ item: PlayItem) -> some View {
-        Menu {
+    private func saveButton(_ item: PlayItem) -> some View {
+        let ready = !player.isLoading && AudioLibrary.file(for: item.videoID) != nil
+        _ = player.savedVersion            // refresh when a file finishes saving
+        return Menu {
             Button {
                 exportM4A(item)
             } label: {
@@ -223,22 +318,15 @@ struct NowPlayingView: View {
                 Label("MP3, 320 kbps (≈2.4 MB/min)", systemImage: "music.note")
             }
         } label: {
-            pill(symbol: "square.and.arrow.down", text: "Save")
+            Label(ready ? "Save to Files" : "Save to Files (after it's saved)", systemImage: "square.and.arrow.down")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .glassEffect(.regular.interactive(), in: Capsule())
         }
-        .disabled(player.isLoading || AudioLibrary.file(for: item.videoID) == nil || mp3Progress != nil)
-    }
-
-    private func pill(symbol: String, text: String, active: Bool = false) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol)
-            Text(text).monospacedDigit()
-        }
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(active ? Color.white : Theme.textPrimary)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .glassEffect(active ? Glass.regular.tint(Color.accentColor).interactive() : Glass.regular.interactive(),
-                     in: Capsule())
+        .disabled(!ready)
+        .opacity(ready ? 1 : 0.5)
     }
 
     static func speedLabel(_ speed: Float) -> String {
@@ -304,8 +392,8 @@ struct MiniPlayerBar: View {
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                     Group {
-                        if let progress = player.loadProgress {
-                            Text("Getting the audio… \(Int(progress * 100))%")
+                        if let status = player.statusText {
+                            Text(player.loadProgress.map { "\(status) \(Int($0 * 100))%" } ?? status)
                         } else if let remaining = player.sleepRemaining {
                             Text("Sleep in \(TimeFormat.clock(remaining))")
                         } else {

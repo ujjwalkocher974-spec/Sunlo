@@ -82,6 +82,14 @@ enum AudioFetcher {
         return (start, data)
     }
 
+    /// Bytes start...end (inclusive) of the stream.
+    static func range(of url: URL, from start: Int, to end: Int) async throws -> Data {
+        guard let rangeURL = URL(string: url.absoluteString + "&range=\(start)-\(end)") else {
+            throw YouTubeError.audioDownloadFailed
+        }
+        return try await fetchChunk(rangeURL)
+    }
+
     private static func fetchChunk(_ url: URL) async throws -> Data {
         var lastError: Error = YouTubeError.audioDownloadFailed
         for attempt in 0..<3 {

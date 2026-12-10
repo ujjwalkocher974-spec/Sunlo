@@ -51,6 +51,12 @@ final class AudioPlayer {
     private(set) var sleepChoice: SleepChoice?
     /// Seconds until the sleep timer stops playback.
     private(set) var sleepRemaining: Double?
+    /// What's happening while loading ("Finding the audio…").
+    private(set) var statusText: String?
+    /// Saving the streamed audio to the phone, in the background.
+    private(set) var backgroundSaveProgress: Double?
+    /// Goes up whenever a new audio file is saved (lists refresh).
+    private(set) var savedVersion = 0
 
     /// The big player sheet.
     var showFullPlayer = false
@@ -69,6 +75,11 @@ final class AudioPlayer {
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private var commandsReady = false
     @ObservationIgnored private var lastHistorySave = Date.distantPast
+    @ObservationIgnored private var failObserver: NSObjectProtocol?
+    @ObservationIgnored private var playlistLoader: PlaylistLoader?
+    @ObservationIgnored private var savingVideoID: String?
+    /// After a network failure, the next play reloads the stream.
+    @ObservationIgnored private var forceReload = false
 
     private init() {
         let saved = UserDefaults.standard.float(forKey: "playbackRate")
@@ -93,6 +104,14 @@ final class AudioPlayer {
         }
     }
 
+    /// Fills in the title and channel once they're known.
+    func updateDetails(_ details: PlayItem) {
+        guard isCurrent(details.videoID) else { return }
+        item = details
+        if hasStarted { saveHistory(force: true) }
+        updateNowPlaying()
+    }
+
     func togglePlayPause() {
         if isPlaying { pause() } else { resume() }
     }
@@ -105,10 +124,15 @@ final class AudioPlayer {
     }
 
     func resume() {
-        guard let player else {
-            if let item { play(item, from: nil) }
+        guard let player, !forceReload else {
+            if let item { play(item, from: forceReload ? currentTime : nil) }
             return
         }
+        // At the very end? Start again from the beginning.
+        if duration > 0, currentTime >= duration - 1.5 {
+            seek(to: 0)
+        }
+        errorMessage = nil
         activateSession()
         player.playImmediately(atRate: rate)
         isPlaying = true
@@ -138,13 +162,18 @@ final class AudioPlayer {
     func seek(to seconds: Double) {
         guard let player else { return }
         var target = max(0, seconds)
-        if duration > 0 { target = min(target, duration - 0.5) }
+        if duration > 0 { target = min(target, max(0, duration - 1)) }
         currentTime = target
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
-                self?.saveHistory(force: true)
-                self?.updateNowPlaying()
+                guard let self else { return }
+                // If playing, make sure sound continues after the jump.
+                if self.isPlaying, self.player?.rate == 0 {
+                    self.player?.playImmediately(atRate: self.rate)
+                }
+                self.saveHistory(force: true)
+                self.updateNowPlaying()
             }
         }
     }
@@ -230,8 +259,13 @@ final class AudioPlayer {
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
         }
+        if let failObserver {
+            NotificationCenter.default.removeObserver(failObserver)
+        }
         timeObserver = nil
         endObserver = nil
+        failObserver = nil
+        playlistLoader = nil
         player = nil
         loadedVideoID = nil
         isPlaying = false
@@ -240,7 +274,8 @@ final class AudioPlayer {
     private func start(_ item: PlayItem, from seconds: Double?) async {
         if let seconds { pendingSeek = seconds }
         var freshlyLoaded = false
-        if loadedVideoID != item.videoID || player == nil {
+        if loadedVideoID != item.videoID || player == nil || forceReload {
+            forceReload = false
             guard await load(item) else { return }
             freshlyLoaded = true
         }
@@ -273,62 +308,59 @@ final class AudioPlayer {
 
     private func load(_ item: PlayItem) async -> Bool {
         isLoading = true
-        loadProgress = AudioLibrary.file(for: item.videoID) == nil ? 0 : nil
         errorMessage = nil
+        statusText = "Finding the audio…"
         defer {
             isLoading = false
             loadProgress = nil
+            statusText = nil
         }
         do {
-            let file = try await AudioLibrary.ensure(videoID: item.videoID, title: item.title) { fraction in
+            // 1. Already saved on the phone: play it from there.
+            if let saved = AudioLibrary.file(for: item.videoID) {
+                statusText = "Preparing…"
+                await AudioLibrary.makeSeekable(saved)
+                try Task.checkCancellation()
+                let file = AudioLibrary.file(for: item.videoID) ?? saved
+                await install(AVPlayerItem(asset: AVURLAsset(url: file)), for: item, knownDuration: nil)
+                return true
+            }
+
+            // 2. Stream it, like YouTube does: starts in a few seconds.
+            let streamURL = try await AudioFetcher.bestAudioURL(videoID: item.videoID)
+            try Task.checkCancellation()
+            statusText = "Starting…"
+            if let stream = try? await HLSStream.playlist(for: streamURL),
+               let address = URL(string: "sunlostream://audio/\(item.videoID).m3u8") {
+                try Task.checkCancellation()
+                let loader = PlaylistLoader(playlist: stream.data)
+                let asset = AVURLAsset(url: address)
+                asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "sunlo.playlist"))
+                playlistLoader = loader
+                let playerItem = AVPlayerItem(asset: asset)
+                await install(playerItem, for: item, knownDuration: stream.duration)
+                if await waitUntilReady(playerItem) {
+                    // Save it for offline, Save to Files and transcribing.
+                    saveInBackground(item, streamURL: streamURL)
+                    return true
+                }
+                try Task.checkCancellation()
+                tearDown()
+            }
+
+            // 3. Backup: download everything first, then play.
+            statusText = "Getting the audio…"
+            loadProgress = 0
+            let file = try await AudioLibrary.ensure(videoID: item.videoID, title: item.title,
+                                                     streamURL: streamURL) { fraction in
                 Task { @MainActor [weak self] in
                     guard let self, self.isLoading else { return }
                     self.loadProgress = fraction
                 }
             }
             try Task.checkCancellation()
-            tearDown()
-            let asset = AVURLAsset(url: file)
-            if let length = try? await asset.load(.duration).seconds, length.isFinite, length > 0 {
-                duration = length
-            }
-            let playerItem = AVPlayerItem(asset: asset)
-            playerItem.audioTimePitchAlgorithm = .timeDomain   // natural voice at any speed
-            let newPlayer = AVPlayer(playerItem: playerItem)
-            newPlayer.defaultRate = rate
-            timeObserver = newPlayer.addPeriodicTimeObserver(
-                forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
-                queue: .main
-            ) { [weak self] time in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.currentTime = time.seconds.isFinite ? time.seconds : 0
-                    if let total = self.player?.currentItem?.duration.seconds, total.isFinite, total > 0,
-                       abs(self.duration - total) > 0.5 {
-                        self.duration = total
-                        self.updateNowPlaying()
-                    }
-                    self.saveHistory(force: false)
-                }
-            }
-            // No autoplay: when the audio ends, playback simply stops.
-            endObserver = NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.didPlayToEndTimeNotification,
-                object: playerItem,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.isPlaying = false
-                    self.currentTime = self.duration
-                    self.saveHistory(force: true)
-                    if self.sleepChoice == .endOfVideo { self.cancelSleepTimer() }
-                    self.updateNowPlaying()
-                }
-            }
-            player = newPlayer
-            loadedVideoID = item.videoID
-            loadArtwork(videoID: item.videoID)
+            savedVersion += 1
+            await install(AVPlayerItem(asset: AVURLAsset(url: file)), for: item, knownDuration: nil)
             return true
         } catch is CancellationError {
             return false
@@ -338,6 +370,106 @@ final class AudioPlayer {
             }
             return false
         }
+    }
+
+    /// Waits (up to 20 s) for the stream to be ready to play.
+    private func waitUntilReady(_ playerItem: AVPlayerItem) async -> Bool {
+        for _ in 0..<200 {
+            switch playerItem.status {
+            case .readyToPlay: return true
+            case .failed: return false
+            default: break
+            }
+            if Task.isCancelled { return false }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return false
+    }
+
+    private func saveInBackground(_ item: PlayItem, streamURL: URL) {
+        guard AudioLibrary.file(for: item.videoID) == nil else { return }
+        savingVideoID = item.videoID
+        backgroundSaveProgress = 0
+        Task { [weak self] in
+            // Wait a moment for the real title, so the file gets a proper name.
+            var title = item.title
+            for _ in 0..<50 where title == "Loading…" {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                if let current = self?.item, current.videoID == item.videoID { title = current.title }
+            }
+            if title == "Loading…" { title = "YouTube audio" }
+            let file = try? await AudioLibrary.ensure(videoID: item.videoID, title: title,
+                                                      streamURL: streamURL) { fraction in
+                Task { @MainActor [weak self] in
+                    guard let self, self.savingVideoID == item.videoID else { return }
+                    self.backgroundSaveProgress = fraction
+                }
+            }
+            guard let self else { return }
+            if self.savingVideoID == item.videoID {
+                self.savingVideoID = nil
+                self.backgroundSaveProgress = nil
+            }
+            if file != nil { self.savedVersion += 1 }
+        }
+    }
+
+    private func install(_ playerItem: AVPlayerItem, for item: PlayItem, knownDuration: Double?) async {
+        tearDown()
+        if let knownDuration, knownDuration > 0 {
+            duration = knownDuration
+        } else if let length = try? await playerItem.asset.load(.duration).seconds, length.isFinite, length > 0 {
+            duration = length
+        }
+        playerItem.audioTimePitchAlgorithm = .timeDomain   // natural voice at any speed
+        let newPlayer = AVPlayer(playerItem: playerItem)
+        newPlayer.defaultRate = rate
+        timeObserver = newPlayer.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.currentTime = time.seconds.isFinite ? time.seconds : 0
+                if let total = self.player?.currentItem?.duration.seconds, total.isFinite, total > 0,
+                   abs(self.duration - total) > 0.5 {
+                    self.duration = total
+                    self.updateNowPlaying()
+                }
+                self.saveHistory(force: false)
+            }
+        }
+        // No autoplay: when the audio ends, playback simply stops.
+        endObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification,
+            object: playerItem,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isPlaying = false
+                self.currentTime = self.duration
+                self.saveHistory(force: true)
+                if self.sleepChoice == .endOfVideo { self.cancelSleepTimer() }
+                self.updateNowPlaying()
+            }
+        }
+        failObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+            object: playerItem,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isPlaying = false
+                self.errorMessage = "Playback stopped. Check your internet, then tap play."
+                self.forceReload = true
+                self.updateNowPlaying()
+            }
+        }
+        player = newPlayer
+        loadedVideoID = item.videoID
+        loadArtwork(videoID: item.videoID)
     }
 
     private func saveHistory(force: Bool) {
