@@ -187,6 +187,11 @@ struct JobStatusView: View {
                         .foregroundStyle(Theme.textSecondary)
                     }
                 }
+                if let notice = job.notice {
+                    Label(notice, systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 if !job.livePreview.isEmpty {
                     Text(job.livePreview)
                         .font(.footnote)

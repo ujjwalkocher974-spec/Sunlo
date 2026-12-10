@@ -11,8 +11,9 @@ final class SpeechEngine {
 
     /// A short sample of the mixed style we want. Whisper copies the style of
     /// this "previous text", so English words tend to stay in English letters.
-    static let mixedPrompt =
-        "नमस्कार दोस्तों, आज हम discuss करेंगे कि Supreme Court ने government की new policy पर क्या judgment दिया और UPSC exam के लिए इसका importance क्या है।"
+    /// Kept short on purpose: it's re-read before every 30-second piece,
+    /// and Hindi letters cost many tokens.
+    nonisolated static let mixedPrompt = "आज Supreme Court का judgment और government की policy।"
 
     func isLoaded(_ model: SpeechModel) -> Bool { kit != nil && loadedModel == model }
 
@@ -59,12 +60,15 @@ final class SpeechEngine {
             task: .transcribe,
             language: mode.whisperLanguage,
             temperature: 0,
+            temperatureFallbackCount: 2,     // retry an unsure piece at most twice
             usePrefillPrompt: true,
             detectLanguage: false,
             skipSpecialTokens: true,
             withoutTimestamps: false,
             wordTimestamps: false,
             promptTokens: promptTokens,
+            logProbThreshold: -2.0,          // Hindi is often "unsure"; don't throw it away
+            noSpeechThreshold: 0.9,          // only skip a piece when it's clearly silence
             chunkingStrategy: .vad
         )
 
@@ -104,6 +108,7 @@ final class SpeechEngine {
 
     /// Whisper sometimes repeats the style prompt during silence; drop those lines.
     nonisolated private static func isPromptEcho(_ text: String) -> Bool {
-        text.contains("UPSC exam के लिए इसका importance") || text.contains("new policy पर क्या judgment")
+        let echo = CaptionFetcher.collapseSpaces(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        return echo == mixedPrompt || echo == "आज Supreme Court का judgment और government की policy"
     }
 }

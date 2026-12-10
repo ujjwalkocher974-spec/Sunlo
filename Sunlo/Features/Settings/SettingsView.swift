@@ -16,6 +16,9 @@ struct SettingsView: View {
                     SectionTitle("Appearance")
                     appearancePicker
 
+                    SectionTitle("Gemini (free, cloud)")
+                    GeminiCard()
+
                     SectionTitle("Speech model")
                     Text("Used only when a video has no YouTube captions in the language you pick. Download or delete any model whenever you like. Your transcripts are always kept.")
                         .font(.footnote)
@@ -127,6 +130,157 @@ struct SettingsView: View {
             }.value
             audioBytes = numbers.0
             modelBytes = numbers.1
+        }
+    }
+}
+
+private struct GeminiCard: View {
+    @State private var hasKey = GeminiSettings.hasKey
+    @State private var keyText = ""
+    @State private var checking = false
+    @State private var status: String?
+    @State private var statusIsError = false
+    @State private var showSteps = !GeminiSettings.hasKey
+    @State private var confirmRemove = false
+    @AppStorage(GeminiSettings.useForHindiKey) private var useForHindi = true
+    @AppStorage(GeminiSettings.useForEnglishKey) private var useForEnglish = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.m) {
+            HStack(spacing: Theme.Space.m) {
+                Image(systemName: "sparkles")
+                    .font(.title2)
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Gemini")
+                        .font(.headline)
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(hasKey ? "Set up · \(GeminiSettings.mainModel ?? "ready")" : "Not set up")
+                        .font(.footnote)
+                        .foregroundStyle(hasKey ? Color.green : Theme.textSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text("Much more accurate than the iPhone model for Hindi and Hindi + English, and much faster. Free for up to 8 hours of YouTube video a day. The video link is sent to Google, which may use what you send to improve its products.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if hasKey {
+                Toggle("Use for Hindi and Hindi + English", isOn: $useForHindi)
+                Toggle("Use for English too", isOn: $useForEnglish)
+                Text("Videos with creator-made captions still use those. If Gemini fails or its daily limit runs out, Sunlo transcribes on your iPhone instead.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                HStack {
+                    Button("Check key") {
+                        if let key = GeminiSettings.apiKey { check(key) }
+                    }
+                    .buttonStyle(.glass)
+                    Spacer()
+                    Button("Remove key", role: .destructive) { confirmRemove = true }
+                        .buttonStyle(.glass)
+                }
+            } else {
+                DisclosureGroup(isExpanded: $showSteps) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("1. Tap the button below and sign in with your Google account.")
+                        Text("2. Tap **Create API key**. If it asks for a project, let it create one.")
+                        Text("3. Copy the key it shows.")
+                        Text("4. Come back here, paste it below, and tap **Save key**.")
+                        Text("It's free. Don't share the key with anyone.")
+                            .foregroundStyle(Theme.textSecondary)
+                        Link(destination: URL(string: "https://aistudio.google.com/apikey")!) {
+                            Label("Open Google AI Studio", systemImage: "arrow.up.right.square")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .buttonStyle(.glass)
+                        .padding(.top, 4)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(.top, Theme.Space.s)
+                } label: {
+                    Text("How to get a free key (2 minutes)")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .tint(Color.accentColor)
+
+                HStack(spacing: 8) {
+                    SecureField("Paste your key", text: $keyText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                    PasteButton(payloadType: String.self) { strings in
+                        let pasted = strings.first ?? ""
+                        DispatchQueue.main.async { keyText = pasted.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonBorderShape(.capsule)
+                    .tint(Color.accentColor)
+                }
+                Button {
+                    check(keyText)
+                } label: {
+                    Label("Save key", systemImage: "key.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Color.accentColor)
+                .disabled(keyText.trimmingCharacters(in: .whitespaces).isEmpty || checking)
+            }
+
+            if checking {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Checking the key with Google…")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            if let status {
+                Text(status)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(statusIsError ? Color.orange : Color.green)
+            }
+        }
+        .tint(Color.accentColor)
+        .glassCard()
+        .confirmationDialog("Remove your Gemini key?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove key", role: .destructive) {
+                GeminiSettings.deleteKey()
+                hasKey = false
+                status = nil
+                showSteps = true
+            }
+        } message: {
+            Text("Hindi and mixed videos will be transcribed on your iPhone again. Your transcripts are kept.")
+        }
+    }
+
+    private func check(_ key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        checking = true
+        status = nil
+        Task {
+            do {
+                let models = try await GeminiTranscriber.findModels(key: trimmed)
+                GeminiSettings.saveKey(trimmed)
+                GeminiSettings.saveModels(main: models.main, lite: models.lite)
+                hasKey = true
+                keyText = ""
+                statusIsError = false
+                status = "The key works. Sunlo will use \(models.main)."
+            } catch {
+                statusIsError = true
+                status = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+            checking = false
         }
     }
 }

@@ -80,6 +80,8 @@ jobs:
           test -d "$APP"
           mkdir -p out/Payload
           cp -R "$APP" out/Payload/
+          echo "Background audio and Files settings in the app:"
+          plutil -p "$APP/Info.plist" | grep -E "UIBackgroundModes|audio|UIFileSharingEnabled|LSSupportsOpeningDocumentsInPlace" || echo "::warning::Info.plist keys missing"
           cd out && zip -qry Sunlo.ipa Payload
           ls -lh Sunlo.ipa
 

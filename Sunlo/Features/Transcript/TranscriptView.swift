@@ -7,7 +7,7 @@ struct TranscriptView: View {
     @Query private var allTranscripts: [Transcript]
     @State private var transcript: Transcript
     @State private var segments: [TranscriptSegment] = []
-    @State private var player = AudioPlayer()
+    private let player = AudioPlayer.shared
     @State private var exportURL: URL?
     @State private var showRetranscribe = false
     @State private var confirmDelete = false
@@ -20,8 +20,12 @@ struct TranscriptView: View {
 
     private var fullText: String { transcript.plainText(segments: segments) }
 
+    private var playItem: PlayItem {
+        PlayItem(videoID: transcript.videoID, title: transcript.title, channel: transcript.channel)
+    }
+
     private var activeIndex: Int? {
-        guard player.hasStarted else { return nil }
+        guard player.hasStarted, player.isCurrent(transcript.videoID) else { return nil }
         return segments.lastIndex(where: { $0.start <= player.currentTime + 0.25 })
     }
 
@@ -35,7 +39,7 @@ struct TranscriptView: View {
 
                 ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
                     SegmentRow(segment: segment, isActive: index == activeIndex) {
-                        player.play(videoID: transcript.videoID, title: transcript.title, from: segment.start)
+                        player.play(playItem, from: segment.start)
                     }
                     .id(index)
                     .listRowBackground(Color.clear)
@@ -59,8 +63,7 @@ struct TranscriptView: View {
         .navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottom) {
             MiniPlayer(player: player,
-                       videoID: transcript.videoID,
-                       title: transcript.title,
+                       item: playItem,
                        fallbackDuration: Double(transcript.durationSeconds))
                 .padding(.horizontal, Theme.Space.m)
                 .padding(.bottom, Theme.Space.s)
@@ -86,10 +89,8 @@ struct TranscriptView: View {
         .onChange(of: player.isLoading) { _, _ in
             audioBytes = AudioLibrary.size(of: transcript.videoID)
         }
-        .onDisappear { player.stop() }
         .sheet(isPresented: $showRetranscribe) {
             RetranscribeSheet(videoID: transcript.videoID, initialMode: transcript.mode) { newTranscript in
-                player.stop()
                 transcript = newTranscript
             }
         }
@@ -122,7 +123,7 @@ struct TranscriptView: View {
             Divider()
             if audioBytes > 0 {
                 Button(role: .destructive) {
-                    player.stop()
+                    if player.isCurrent(transcript.videoID) { player.stop() }
                     AudioLibrary.delete(videoID: transcript.videoID)
                     audioBytes = 0
                 } label: {
@@ -158,7 +159,7 @@ struct TranscriptView: View {
         let toDelete = transcript
         let videoID = transcript.videoID
         let othersUseAudio = allTranscripts.contains { $0.videoID == videoID && $0.id != toDelete.id }
-        player.stop()
+        if !othersUseAudio, player.isCurrent(videoID) { player.stop() }
         dismiss()
         // Delete after the screen has closed so nothing reads a deleted item.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -195,6 +196,12 @@ private struct TranscriptHeader: View {
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
+            if transcript.gapCount > 0 {
+                Label("\(transcript.gapCount) stretch\(transcript.gapCount == 1 ? "" : "es") with no text. Check the ⚠ lines before relying on this transcript.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+            }
             Text("Tap any line to play from that moment.")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary.opacity(0.8))
@@ -219,11 +226,19 @@ private struct SegmentRow: View {
                     .background(isActive ? Color.accentColor : Color.accentColor.opacity(0.16), in: Capsule())
                     .foregroundStyle(isActive ? Color.white : Color.accentColor)
 
-                Text(segment.text)
-                    .font(.body)
-                    .foregroundStyle(isActive ? Theme.textPrimary : Theme.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .multilineTextAlignment(.leading)
+                if segment.gap {
+                    Label(segment.gapLabel, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .multilineTextAlignment(.leading)
+                } else {
+                    Text(segment.text)
+                        .font(.body)
+                        .foregroundStyle(isActive ? Theme.textPrimary : Theme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .multilineTextAlignment(.leading)
+                }
             }
             .padding(.vertical, 8)
             .padding(.horizontal, 8)
@@ -243,14 +258,18 @@ private struct SegmentRow: View {
 /// The floating glass player at the bottom of the transcript.
 private struct MiniPlayer: View {
     let player: AudioPlayer
-    let videoID: String
-    let title: String
+    let item: PlayItem
     let fallbackDuration: Double
 
     var body: some View {
-        let duration = player.duration > 0 ? player.duration : fallbackDuration
+        let current = player.isCurrent(item.videoID)
+        let duration = current && player.duration > 0 ? player.duration : fallbackDuration
+        let time = current ? player.currentTime : 0
+        let playing = current && player.isPlaying
+        let loading = current && player.isLoading
+
         VStack(spacing: 8) {
-            if let progress = player.loadProgress {
+            if current, let progress = player.loadProgress {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("Getting the audio…")
@@ -263,26 +282,26 @@ private struct MiniPlayer: View {
                         .tint(Color.accentColor)
                 }
             } else {
-                ProgressView(value: duration > 0 ? min(player.currentTime / duration, 1) : 0)
+                ProgressView(value: duration > 0 ? min(time / duration, 1) : 0)
                     .tint(Color.accentColor)
             }
             HStack(spacing: 20) {
                 Button { player.skip(-15) } label: {
                     Image(systemName: "gobackward.15")
                 }
-                .disabled(!player.hasStarted)
+                .disabled(!(current && player.hasStarted))
 
-                Button { player.toggle(videoID: videoID, title: title) } label: {
+                Button { player.toggle(item) } label: {
                     ZStack {
                         Circle().fill(Color.accentColor)
-                        if player.isLoading && player.loadProgress == nil {
+                        if loading && player.loadProgress == nil {
                             ProgressView().tint(.white)
-                        } else if player.isLoading {
+                        } else if loading {
                             Image(systemName: "arrow.down")
                                 .font(.title3.weight(.bold))
                                 .foregroundStyle(.white)
                         } else {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            Image(systemName: playing ? "pause.fill" : "play.fill")
                                 .font(.title3)
                                 .foregroundStyle(.white)
                                 .contentTransition(.symbolEffect(.replace))
@@ -294,11 +313,11 @@ private struct MiniPlayer: View {
                 Button { player.skip(15) } label: {
                     Image(systemName: "goforward.15")
                 }
-                .disabled(!player.hasStarted)
+                .disabled(!(current && player.hasStarted))
 
                 Spacer()
 
-                Text("\(TimeFormat.clock(player.currentTime)) / \(TimeFormat.clock(duration))")
+                Text("\(TimeFormat.clock(time)) / \(TimeFormat.clock(duration))")
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -306,7 +325,7 @@ private struct MiniPlayer: View {
             .buttonStyle(.plain)
             .foregroundStyle(Theme.textPrimary)
 
-            if let error = player.errorMessage {
+            if current, let error = player.errorMessage {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -326,6 +345,7 @@ private struct RetranscribeSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var job = TranscribeJob()
     @State private var modeRaw: String
+    @State private var useGemini = GeminiSettings.hasKey
 
     init(videoID: String, initialMode: TranscriptMode, onFinish: @escaping (Transcript) -> Void) {
         self.videoID = videoID
@@ -338,16 +358,25 @@ private struct RetranscribeSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.l) {
                     ModePicker(selection: $modeRaw)
-                    Text("Sunlo will transcribe the audio on your iPhone with the \(ModelManager.shared.selected.title) model, even if YouTube has captions. The current transcript is kept. Change the model in Settings.")
+                    if GeminiSettings.hasKey {
+                        Picker("Engine", selection: $useGemini) {
+                            Text("Gemini (cloud)").tag(true)
+                            Text("On iPhone").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    Text(useGemini
+                         ? "Gemini transcribes it in the cloud from the YouTube link. Best for Hindi and Hindi + English. The current transcript is kept."
+                         : "Sunlo transcribes the audio on your iPhone with the \(ModelManager.shared.selected.title) model, even if YouTube has captions. The current transcript is kept. Change the model in Settings.")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                     Button {
                         job.start(link: videoID,
                                   mode: TranscriptMode(rawValue: modeRaw) ?? .mixed,
-                                  forceOnDevice: true,
+                                  engine: useGemini ? .gemini : .onDevice,
                                   context: context)
                     } label: {
-                        Label("Transcribe on iPhone", systemImage: "waveform")
+                        Label(useGemini ? "Transcribe with Gemini" : "Transcribe on iPhone", systemImage: "waveform")
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                     }
