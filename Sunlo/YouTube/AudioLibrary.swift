@@ -16,6 +16,33 @@ enum AudioLibrary {
         (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
     }
 
+    struct SavedAudio: Identifiable, Hashable {
+        var videoID: String
+        var title: String
+        var size: Int64
+        var url: URL
+        var date: Date
+        var id: String { videoID }
+    }
+
+    /// Every saved audio file, newest first.
+    static func allSaved() -> [SavedAudio] {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        return allFiles().compactMap { url -> SavedAudio? in
+            let name = url.lastPathComponent
+            guard name.hasSuffix("].m4a"), let open = name.lastIndex(of: "[") else { return nil }
+            let videoID = String(name[name.index(after: open)..<name.index(name.endIndex, offsetBy: -5)])
+            let title = String(name[..<open]).trimmingCharacters(in: .whitespaces)
+            let values = try? url.resourceValues(forKeys: keys)
+            return SavedAudio(videoID: videoID,
+                              title: title.isEmpty ? "YouTube audio" : title,
+                              size: Int64(values?.fileSize ?? 0),
+                              url: url,
+                              date: values?.contentModificationDate ?? .distantPast)
+        }
+        .sorted { $0.date > $1.date }
+    }
+
     /// The saved audio for a video, if it's fully downloaded.
     static func file(for videoID: String) -> URL? {
         allFiles().first { $0.lastPathComponent.hasSuffix("[\(videoID)].m4a") }

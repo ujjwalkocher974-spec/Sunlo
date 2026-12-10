@@ -80,6 +80,8 @@ struct TranscriptView: View {
                 moreMenu
             }
         }
+        .onAppear { player.screensWithOwnControls += 1 }
+        .onDisappear { player.screensWithOwnControls = max(0, player.screensWithOwnControls - 1) }
         .task(id: transcript.id) {
             segments = transcript.segments
             exportURL = writeExportFile()
@@ -320,6 +322,13 @@ private struct MiniPlayer: View {
                 Text("\(TimeFormat.clock(time)) / \(TimeFormat.clock(duration))")
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(Theme.textSecondary)
+
+                if current && player.hasStarted {
+                    Button { player.showFullPlayer = true } label: {
+                        Image(systemName: "chevron.up.circle")
+                    }
+                    .accessibilityLabel("Open player: speed, sleep timer, save")
+                }
             }
             .font(.title3)
             .buttonStyle(.plain)

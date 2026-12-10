@@ -1,22 +1,19 @@
 import SwiftUI
 
-/// The five main sections of the app. Listen and Channels are placeholders
-/// until their phases are built.
+/// The five main sections of the app. Channels is a placeholder until
+/// Phase 3. A mini player sits above the tabs whenever something is loaded.
 struct RootView: View {
     @AppStorage("appearance") private var appearanceRaw = Appearance.dark.rawValue
+    @Environment(\.scenePhase) private var scenePhase
+    @Bindable private var player = AudioPlayer.shared
 
     var body: some View {
         TabView {
             Tab("Transcribe", systemImage: "text.quote") {
-                TranscribeView()
+                TranscribeView().withMiniPlayer()
             }
             Tab("Listen", systemImage: "headphones") {
-                PlaceholderScreen(
-                    title: "Listen",
-                    symbol: "headphones",
-                    phase: 2,
-                    blurb: "Play any video as audio, with the screen locked, a sleep timer, and saving to Files."
-                )
+                ListenView().withMiniPlayer()
             }
             Tab("Channels", systemImage: "dot.radiowaves.left.and.right") {
                 PlaceholderScreen(
@@ -25,16 +22,34 @@ struct RootView: View {
                     phase: 3,
                     blurb: "Add channels and tap Refresh to see what's new. Nothing runs in the background."
                 )
+                .withMiniPlayer()
             }
             Tab("Library", systemImage: "books.vertical") {
-                LibraryView()
+                LibraryView().withMiniPlayer()
             }
             Tab("Settings", systemImage: "gearshape") {
-                SettingsView()
+                SettingsView().withMiniPlayer()
             }
         }
         .tint(Color.accentColor)
+        .sheet(isPresented: $player.showFullPlayer) {
+            NowPlayingView()
+                .presentationDragIndicator(.visible)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { player.saveHistoryNow() }
+        }
         .preferredColorScheme((Appearance(rawValue: appearanceRaw) ?? .dark).colorScheme)
+    }
+}
+
+extension View {
+    /// Shows the glass "now playing" bar above the tab bar.
+    func withMiniPlayer() -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            MiniPlayerBar()
+                .animation(Theme.motion, value: AudioPlayer.shared.item?.videoID)
+        }
     }
 }
 
