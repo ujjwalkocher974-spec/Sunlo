@@ -18,7 +18,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    # Intel Macs: GitHub's Apple-chip (arm64) Macs are often too busy and
+    # jobs get cancelled before starting. The Intel pool picks jobs up fast.
+    runs-on: macos-15-intel
     timeout-minutes: 40
 
     steps:
@@ -27,8 +29,10 @@ jobs:
 
       - name: Use the newest stable Xcode 26
         run: |
+          echo "Xcodes on this Mac:"; ls -d /Applications/Xcode*.app
           XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi -e beta -e rc | sort -V | tail -1)
-          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          if [ -z "$XCODE" ]; then echo "::error::No Xcode 26 on this Mac image"; exit 1; fi
+          sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
       - name: Install XcodeGen
