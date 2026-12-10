@@ -6,6 +6,7 @@ struct TranscriptView: View {
     @Environment(\.dismiss) private var dismiss
     @Query private var allTranscripts: [Transcript]
     @State private var transcript: Transcript
+    @State private var chatTarget: ChatTarget?
     @State private var segments: [TranscriptSegment] = []
     private let player = AudioPlayer.shared
     @State private var exportURL: URL?
@@ -96,6 +97,9 @@ struct TranscriptView: View {
                 transcript = newTranscript
             }
         }
+        .sheet(item: $chatTarget) { target in
+            ChatView(target: target)
+        }
         .confirmationDialog("Delete this transcript?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete transcript", role: .destructive) { deleteTranscript() }
         } message: {
@@ -105,6 +109,12 @@ struct TranscriptView: View {
 
     private var moreMenu: some View {
         Menu {
+            Button {
+                chatTarget = ChatTarget(playItem)
+            } label: {
+                Label("Ask AI about this video", systemImage: "sparkles")
+            }
+            Divider()
             ShareLink(item: fullText) {
                 Label("Share text", systemImage: "square.and.arrow.up")
             }

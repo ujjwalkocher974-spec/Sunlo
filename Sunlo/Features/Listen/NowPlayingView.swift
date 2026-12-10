@@ -286,10 +286,14 @@ struct NowPlayingView: View {
 
 /// The small glass "now playing" bar above the tabs.
 struct MiniPlayerBar: View {
+    /// Show even on screens that have their own controls.
+    var alwaysShow = false
+    /// What tapping the bar does (default: open the big player).
+    var onOpen: (() -> Void)?
     private let player = AudioPlayer.shared
 
     var body: some View {
-        if let item = player.item, player.screensWithOwnControls == 0 {
+        if let item = player.item, alwaysShow || player.screensWithOwnControls == 0 {
             HStack(spacing: Theme.Space.m) {
                 VideoThumbnail(url: URL(string: "https://i.ytimg.com/vi/\(item.videoID)/mqdefault.jpg"))
                     .frame(width: 54, height: 32)
@@ -349,7 +353,9 @@ struct MiniPlayerBar: View {
             }
             .glassEffect(.regular.interactive(), in: Capsule())
             .contentShape(Capsule())
-            .onTapGesture { player.showFullPlayer = true }
+            .onTapGesture {
+                if let onOpen { onOpen() } else { player.showFullPlayer = true }
+            }
             .padding(.horizontal, Theme.Space.m)
             .padding(.bottom, Theme.Space.xs)
             .transition(.move(edge: .bottom).combined(with: .opacity))

@@ -12,7 +12,7 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "0.5.0"        # the version you see in the app
+    MARKETING_VERSION: "0.6.0"        # the version you see in the app
     CURRENT_PROJECT_VERSION: "1"      # the cloud build replaces this with its build number
     SWIFT_VERSION: "5.0"
 

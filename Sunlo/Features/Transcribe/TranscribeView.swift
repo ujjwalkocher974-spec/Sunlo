@@ -64,7 +64,27 @@ struct TranscribeView: View {
                     link = ""
                 }
             }
+            .onAppear { startPendingTranscribe() }
+            .onChange(of: AppRouter.shared.pendingTranscribe?.videoID) { _, _ in startPendingTranscribe() }
         }
+    }
+
+    /// The Transcribe button on a channel video lands here.
+    private func startPendingTranscribe() {
+        guard let pending = AppRouter.shared.pendingTranscribe else { return }
+        AppRouter.shared.pendingTranscribe = nil
+        guard !job.isWorking else {
+            link = "https://youtu.be/\(pending.videoID)"
+            return
+        }
+        // Already transcribed? Open it instead of doing it again.
+        if let existing = transcripts.first(where: { $0.videoID == pending.videoID }) {
+            path = [existing]
+            return
+        }
+        path = []
+        link = "https://youtu.be/\(pending.videoID)"
+        job.start(link: link, mode: mode, context: context)
     }
 
     private var linkField: some View {

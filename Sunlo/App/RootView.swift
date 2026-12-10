@@ -1,33 +1,29 @@
 import SwiftUI
 
-/// The five main sections of the app. Channels is a placeholder until
-/// Phase 3. A mini player sits above the tabs whenever something is loaded.
+/// The five main sections of the app. A mini player sits above the tabs
+/// whenever something is loaded.
 struct RootView: View {
     @AppStorage("appearance") private var appearanceRaw = Appearance.dark.rawValue
     @Environment(\.scenePhase) private var scenePhase
     @Bindable private var player = AudioPlayer.shared
+    @Bindable private var router = AppRouter.shared
 
     var body: some View {
-        TabView {
-            Tab("Transcribe", systemImage: "text.quote") {
+        TabView(selection: $router.tab) {
+            Tab("Transcribe", systemImage: "text.quote", value: AppRouter.TabID.transcribe) {
                 TranscribeView().withMiniPlayer()
             }
-            Tab("Listen", systemImage: "headphones") {
+            Tab("Listen", systemImage: "headphones", value: AppRouter.TabID.listen) {
                 ListenView().withMiniPlayer()
             }
-            Tab("Channels", systemImage: "dot.radiowaves.left.and.right") {
-                PlaceholderScreen(
-                    title: "Channels",
-                    symbol: "dot.radiowaves.left.and.right",
-                    phase: 3,
-                    blurb: "Add channels and tap Refresh to see what's new. Nothing runs in the background."
-                )
-                .withMiniPlayer()
+            Tab("Channels", systemImage: "dot.radiowaves.left.and.right", value: AppRouter.TabID.channels) {
+                ChannelsView().withMiniPlayer()
             }
-            Tab("Library", systemImage: "books.vertical") {
+            .badge(ChannelStore.shared.newCount)
+            Tab("Library", systemImage: "books.vertical", value: AppRouter.TabID.library) {
                 LibraryView().withMiniPlayer()
             }
-            Tab("Settings", systemImage: "gearshape") {
+            Tab("Settings", systemImage: "gearshape", value: AppRouter.TabID.settings) {
                 SettingsView().withMiniPlayer()
             }
         }

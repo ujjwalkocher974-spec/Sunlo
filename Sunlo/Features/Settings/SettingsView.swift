@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Query private var transcripts: [Transcript]
+    @State private var chatBytes: Int64 = 0
     @AppStorage("appearance") private var appearanceRaw = Appearance.dark.rawValue
     @State private var offerDelete: SpeechModel?
     @State private var audioBytes: Int64 = 0
@@ -102,9 +103,10 @@ struct SettingsView: View {
             StorageLine(symbol: "text.quote", title: "Transcripts (\(transcripts.count))", value: ByteFormat.string(transcriptBytes))
             StorageLine(symbol: "waveform", title: "Saved audio", value: ByteFormat.string(audioBytes))
             StorageLine(symbol: "cpu", title: "Speech models", value: ByteFormat.string(modelBytes))
+            StorageLine(symbol: "sparkles", title: "AI chats", value: ByteFormat.string(chatBytes))
             Divider().overlay(Theme.border)
             StorageLine(symbol: "internaldrive", title: "Total",
-                        value: ByteFormat.string(transcriptBytes + audioBytes + modelBytes))
+                        value: ByteFormat.string(transcriptBytes + audioBytes + modelBytes + chatBytes))
                 .fontWeight(.semibold)
             if audioBytes > 0 {
                 Button(role: .destructive) {
@@ -116,6 +118,16 @@ struct SettingsView: View {
                 .buttonStyle(.glass)
                 .padding(.top, Theme.Space.xs)
             }
+            if chatBytes > 0 {
+                Button(role: .destructive) {
+                    ChatStore.deleteAll()
+                    chatBytes = 0
+                } label: {
+                    Label("Delete all AI chats", systemImage: "trash")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+            }
             Text("Saved audio is in the Files app: On My iPhone → Sunlo → Audio.")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
@@ -124,6 +136,7 @@ struct SettingsView: View {
     }
 
     private func refreshStorage() {
+        chatBytes = ChatStore.totalSize
         Task {
             let numbers = await Task.detached {
                 (AudioLibrary.totalSize(), DiskUsage.size(of: ModelManager.modelsBase))
