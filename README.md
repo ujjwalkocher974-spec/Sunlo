@@ -8,7 +8,7 @@ Free throughout: built on GitHub's free cloud Macs, installed with Sideloadly an
 
 ## Phases
 - [x] **0.** Install pipeline (blank app on the phone)
-- [ ] **1.** Single-video transcription
+- [x] **1.** Single-video transcription ([how to test](docs/PHASE-1-TEST.md))
 - [ ] **2.** Audio player, saving, sleep timer
 - [ ] **3.** Channel tracking with Refresh
 - [ ] **4.** Send to Claude (summary and debate)
