@@ -1,0 +1,7 @@
+# Generated in the cloud, never stored
+*.xcodeproj/
+build/
+out/
+DerivedData/
+.DS_Store
+__pycache__/

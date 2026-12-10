@@ -1,0 +1,37 @@
+# This file describes the Xcode project in plain text.
+# The free cloud Mac (GitHub Actions) turns it into a real Xcode project
+# with a tool called XcodeGen, so we never need a Mac of our own.
+
+name: Sunlo
+
+options:
+  bundleIdPrefix: com.sunlo
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"        # the version you see in the app
+    CURRENT_PROJECT_VERSION: "1"      # the cloud build replaces this with its build number
+    SWIFT_VERSION: "5.0"
+
+targets:
+  Sunlo:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sunlo
+    settings:
+      base:
+        PRODUCT_NAME: Sunlo
+        # Must be unique across all of Apple, hence the random ending.
+        PRODUCT_BUNDLE_IDENTIFIER: com.sunlo.listen.k7q2
+        TARGETED_DEVICE_FAMILY: "1"   # iPhone only
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Sunlo
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
