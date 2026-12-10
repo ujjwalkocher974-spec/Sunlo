@@ -1,18 +1,12 @@
 import SwiftUI
 
-/// The four main sections of the app. In Phase 0 they are placeholders
-/// that show which phase will fill them in.
+/// The four main sections of the app. Listen and Channels are placeholders
+/// until their phases are built.
 struct RootView: View {
     var body: some View {
         TabView {
             Tab("Transcribe", systemImage: "text.quote") {
-                PlaceholderScreen(
-                    title: "Transcribe",
-                    symbol: "text.quote",
-                    phase: 1,
-                    blurb: "Paste a YouTube link and get a timestamped transcript in Hindi, English, or both.",
-                    showsBuildInfo: true
-                )
+                TranscribeView()
             }
             Tab("Listen", systemImage: "headphones") {
                 PlaceholderScreen(
@@ -31,12 +25,7 @@ struct RootView: View {
                 )
             }
             Tab("Library", systemImage: "books.vertical") {
-                PlaceholderScreen(
-                    title: "Library",
-                    symbol: "books.vertical",
-                    phase: 1,
-                    blurb: "Your saved transcripts and audio, and how much space they use."
-                )
+                LibraryView()
             }
         }
     }

@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// The app's starting point.
@@ -7,5 +8,6 @@ struct SunloApp: App {
         WindowGroup {
             RootView()
         }
+        .modelContainer(for: Transcript.self)
     }
 }

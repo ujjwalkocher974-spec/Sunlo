@@ -12,9 +12,19 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "0.1.0"        # the version you see in the app
+    MARKETING_VERSION: "0.2.0"        # the version you see in the app
     CURRENT_PROJECT_VERSION: "1"      # the cloud build replaces this with its build number
     SWIFT_VERSION: "5.0"
+
+packages:
+  # On-device speech-to-text (Whisper on the iPhone's Neural Engine). MIT licence.
+  ArgmaxOSS:
+    url: https://github.com/argmaxinc/argmax-oss-swift
+    from: "1.1.1"
+  # Finds the audio stream of a YouTube video. MIT licence.
+  YouTubeKit:
+    url: https://github.com/alexeichhorn/YouTubeKit
+    from: "0.4.11"
 
 targets:
   Sunlo:
@@ -22,6 +32,10 @@ targets:
     platform: iOS
     sources:
       - path: Sunlo
+    dependencies:
+      - package: ArgmaxOSS
+        product: WhisperKit
+      - package: YouTubeKit
     settings:
       base:
         PRODUCT_NAME: Sunlo
