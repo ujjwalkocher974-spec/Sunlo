@@ -18,3 +18,11 @@ Free throughout: built on GitHub's free cloud Macs, installed with Sideloadly an
 - `Sunlo/`: the app's Swift code and images
 - `.github/workflows/build.yml`: the free cloud build that produces `Sunlo.ipa`
 - `tools/make_icon.py`: draws the placeholder app icon
+
+## Licence
+Sunlo's own code is open source under the [MIT licence](LICENSE).
+
+It uses these libraries, which keep their own licences:
+- [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift): MIT
+- [YouTubeKit](https://github.com/alexeichhorn/YouTubeKit): MIT
+- [LAME](https://lame.sourceforge.io) (MP3 encoder, via [LAME-xcframework](https://github.com/BB9z/LAME-xcframework)): LGPL
